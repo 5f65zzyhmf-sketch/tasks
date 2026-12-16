@@ -82,6 +82,16 @@ input[type=text],input[type=time],input[type=date]{width:100%;font:inherit;font-
 .cancel{flex:1;background:var(--line);color:var(--ink)}
 .err{color:var(--urgent);font-size:16px;margin-top:8px;min-height:1em}
 .note{color:var(--mute);font-size:15px;margin:6px 4px}
+.prog{display:flex;align-items:center;gap:12px;margin-top:12px;font-size:16px;color:var(--mute)}
+.pbar{flex:1;height:10px;border-radius:999px;background:var(--line);overflow:hidden}
+.pbar i{display:block;height:100%;width:0;background:var(--brand);border-radius:999px;transition:width .4s}
+.tabs{display:flex;gap:6px;background:var(--line);padding:4px;border-radius:14px;margin-top:18px}
+.tab{flex:1;border:0;border-radius:11px;padding:10px;font:inherit;font-size:18px;font-weight:700;background:transparent;color:var(--mute);cursor:pointer}
+.tab.on{background:var(--card);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.15)}
+select{width:100%;font:inherit;font-size:20px;padding:13px 14px;border-radius:14px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink)}
+.toast{position:fixed;inset-inline:0;bottom:calc(env(safe-area-inset-bottom,0px) + 92px);margin:0 auto;width:max-content;max-width:calc(100% - 32px);background:var(--ink);color:var(--bg);border-radius:14px;padding:10px 16px;display:none;align-items:center;gap:14px;font-size:17px;z-index:30}
+.toast.show{display:flex}
+.toast button{border:0;background:transparent;color:inherit;text-decoration:underline;font:inherit;font-weight:800;cursor:pointer}
 </style>
 </head>
 <body>
@@ -89,18 +99,24 @@ input[type=text],input[type=time],input[type=date]{width:100%;font:inherit;font-
   <header>
     <h1>مهامي اليوم</h1>
     <div class="date" id="date"></div>
+    <div class="prog"><div class="pbar"><i id="pfill"></i></div><span id="ptxt"></span></div>
     <div class="bar">
       <button class="chip" id="notifBtn" type="button">🔔 تفعيل التنبيهات</button>
       <button class="chip" id="soundBtn" type="button">🔊 الصوت: يعمل</button>
+      <button class="chip" id="expBtn" type="button">⬇️ نسخة احتياطية</button>
+      <button class="chip" id="impBtn" type="button">⬆️ استعادة</button>
+      <input type="file" id="impFile" accept=".json,application/json" hidden>
     </div>
     <div class="note" id="notifNote"></div>
   </header>
   <div class="banner" id="banner" role="alert"><span id="bannerTxt"></span><button class="chip" id="bannerX" type="button">حسناً</button></div>
-  <h2>المهام المتبقية <span class="count" id="c1">0</span></h2>
+  <div class="tabs"><button class="tab on" data-tab="today" type="button">اليوم</button><button class="tab" data-tab="soon" type="button">القادمة</button></div>
+  <h2><span id="h1t">المهام المتبقية</span> <span class="count" id="c1">0</span></h2>
   <div id="todo"></div>
-  <h2>المهام المنجزة اليوم <span class="count" id="c2">0</span></h2>
+  <h2 id="doneH">المهام المنجزة اليوم <span class="count" id="c2">0</span></h2>
   <div id="done"></div>
 </div>
+<div class="toast" id="toast" role="status"></div>
 <button class="fab" id="addBtn" type="button">＋ إضافة مهمة أو موعد</button>
 
 <div class="sheet-bg" id="bg">
@@ -118,6 +134,8 @@ input[type=text],input[type=time],input[type=date]{width:100%;font:inherit;font-
       <button type="button" data-v="imp">مهم</button>
       <button type="button" data-v="norm" class="sel">عادي</button>
     </div>
+    <label for="fRep">التكرار</label>
+    <select id="fRep"><option value="">بدون تكرار</option><option value="d">كل يوم</option><option value="w">كل أسبوع</option></select>
     <div class="err" id="err"></div>
     <div class="acts"><button class="save" id="save" type="button">حفظ</button><button class="cancel" id="cancel" type="button">إلغاء</button></div>
   </div>
@@ -127,12 +145,14 @@ input[type=text],input[type=time],input[type=date]{width:100%;font:inherit;font-
 (function(){
 var KEY="mahami.v1",SKEY="mahami.sound";
 var $=function(i){return document.getElementById(i)};
-var tasks=[],soundOn=true,level="norm",editId=null;
+var tasks=[],soundOn=true,level="norm",editId=null,tab="today",lastDel=null;
 var ORD={urgent:0,imp:1,norm:2},LBL={urgent:"عاجل",imp:"مهم",norm:"عادي"};
 
 function load(){try{var r=localStorage.getItem(KEY);tasks=r?JSON.parse(r):[];if(!Array.isArray(tasks))tasks=[];soundOn=localStorage.getItem(SKEY)!=="off"}catch(e){tasks=[]}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(tasks))}catch(e){}}
 function pad(n){return n<10?"0"+n:""+n}
+var tt=null;
+function toast(msg,undo){var el=$("toast");el.innerHTML="";var s=document.createElement("span");s.textContent=msg;el.appendChild(s);if(undo){var b=document.createElement("button");b.type="button";b.textContent="تراجع";b.onclick=function(){undo();el.classList.remove("show")};el.appendChild(b)}el.classList.add("show");clearTimeout(tt);tt=setTimeout(function(){el.classList.remove("show")},4500)}
 function ymd(d){return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())}
 function today(){return ymd(new Date())}
 function fmt(t){if(!t)return "بدون وقت";var p=t.split(":"),h=+p[0],m=p[1],s=h<12?"ص":"م";h=h%12||12;return h+":"+m+" "+s}
@@ -140,39 +160,43 @@ function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {"&":"&am
 
 function render(){
   var td=today(),now=new Date(),nowT=pad(now.getHours())+":"+pad(now.getMinutes());
-  var todo=tasks.filter(function(t){return !t.done&&t.date<=td});
+  var todo=tasks.filter(function(t){return !t.done&&(tab==="soon"?t.date>td:t.date<=td)});
   todo.sort(function(a,b){return a.date.localeCompare(b.date)||ORD[a.lv]-ORD[b.lv]||(a.time||"99:99").localeCompare(b.time||"99:99")});
   var done=tasks.filter(function(t){return t.done&&t.doneDate===td});
   done.sort(function(a,b){return (b.doneAt||0)-(a.doneAt||0)});
   $("c1").textContent=todo.length;$("c2").textContent=done.length;
+  var rem=tasks.filter(function(t){return !t.done&&t.date<=td}).length,tot=rem+done.length,pc=tot?Math.round(done.length/tot*100):0;
+  $("pfill").style.width=pc+"%";$("ptxt").textContent=tot?("أنجزت "+done.length+" من "+tot+" ("+pc+"%)"):"يوم هادئ";
+  $("h1t").textContent=tab==="soon"?"مهام قادمة":"المهام المتبقية";
+  $("doneH").style.display=$("done").style.display=tab==="soon"?"none":"";
   $("todo").innerHTML=todo.length?todo.map(function(t){return row(t,false,td,nowT)}).join(""):'<div class="empty"><b>لا توجد مهام متبقية 🎉</b>اضغط «إضافة» لتسجيل مهمة جديدة</div>';
   $("done").innerHTML=done.length?done.map(function(t){return row(t,true,td,nowT)}).join(""):'<div class="empty">لم تنجز شيئاً بعد اليوم</div>';
 }
 function row(t,isDone,td,nowT){
   var late=!isDone&&(t.date<td||(t.time&&t.time<=nowT));
-  var when=t.date<td?"متأخرة منذ "+t.date+" · "+fmt(t.time):fmt(t.time);
+  var when=t.date<td?"متأخرة منذ "+t.date+" · "+fmt(t.time):(t.date>td?t.date+" · "+fmt(t.time):fmt(t.time));
   return '<div class="task p-'+t.lv+(late?" late":"")+(isDone?" done":"")+'">'+
    '<input class="chk" type="checkbox" data-id="'+t.id+'" aria-label="إنجاز المهمة"'+(isDone?" checked":"")+'>'+
-   '<div class="body" data-edit="'+t.id+'"><div class="title">'+esc(t.title)+'</div><div class="meta"><span class="time">🕐 '+esc(when)+'</span><span class="tag t-'+t.lv+'">'+LBL[t.lv]+'</span></div></div>'+
+   '<div class="body" data-edit="'+t.id+'"><div class="title">'+esc(t.title)+'</div><div class="meta"><span class="time">🕐 '+esc(when)+'</span><span class="tag t-'+t.lv+'">'+LBL[t.lv]+'</span>'+(t.rep?'<span class="tag t-norm">🔁 '+(t.rep==="d"?"يومي":"أسبوعي")+'</span>':'')+'</div></div>'+
    '<button class="del" data-del="'+t.id+'" type="button" aria-label="حذف">×</button></div>';
 }
 
 document.addEventListener("click",function(e){
   var d=e.target.getAttribute&&e.target.getAttribute("data-del");
-  if(d){tasks=tasks.filter(function(t){return t.id!==d});save();render();return}
+  if(d){lastDel=tasks.filter(function(t){return t.id===d})[0];tasks=tasks.filter(function(t){return t.id!==d});save();render();toast("تم الحذف",function(){if(lastDel){tasks.push(lastDel);lastDel=null;save();render()}});return}
   var b=e.target.closest&&e.target.closest("[data-edit]");
   if(b){var id=b.getAttribute("data-edit");var t=tasks.filter(function(x){return x.id===id})[0];if(t)openSheet(t)}
 });
 document.addEventListener("change",function(e){
   var id=e.target.getAttribute&&e.target.getAttribute("data-id");if(!id)return;
-  tasks.forEach(function(t){if(t.id===id){t.done=e.target.checked;t.doneDate=t.done?today():null;t.doneAt=t.done?Date.now():null}});
+  tasks.forEach(function(t){if(t.id===id){t.done=e.target.checked;t.doneDate=t.done?today():null;t.doneAt=t.done?Date.now():null;if(t.done&&t.rep&&!t.spawned){t.spawned=true;var n=new Date(t.date+"T12:00:00"),td2=today(),st=t.rep==="d"?1:7;do{n.setDate(n.getDate()+st)}while(ymd(n)<=td2);tasks.push({id:"t"+Date.now()+Math.floor(Math.random()*1000),title:t.title,time:t.time,date:ymd(n),lv:t.lv,rep:t.rep,done:false,notified:false});toast("تمت جدولة المهمة التالية")}}});
   save();render();
 });
 
 function openSheet(t){
   editId=t?t.id:null;
   $("sheetTitle").textContent=t?"تعديل المهمة":"مهمة أو موعد جديد";
-  $("fTitle").value=t?t.title:"";$("fTime").value=t?(t.time||""):"";$("fDate").value=t?t.date:today();$("err").textContent="";setLv(t?t.lv:"norm");
+  $("fTitle").value=t?t.title:"";$("fTime").value=t?(t.time||""):"";$("fDate").value=t?t.date:today();$("err").textContent="";setLv(t?t.lv:"norm");$("fRep").value=t?(t.rep||""):"";
   $("bg").classList.add("open");if(!t)setTimeout(function(){$("fTitle").focus()},50);
 }
 function closeSheet(){$("bg").classList.remove("open")}
@@ -183,13 +207,13 @@ $("bg").addEventListener("click",function(e){if(e.target===$("bg"))closeSheet()}
 $("save").onclick=function(){
   var title=$("fTitle").value.trim();
   if(!title){$("err").textContent="اكتب عنوان المهمة أولاً";return}
-  var tm=$("fTime").value,dt=$("fDate").value||today();
+  var tm=$("fTime").value,dt=$("fDate").value||today(),rp=$("fRep").value;
   var cur=editId?tasks.filter(function(x){return x.id===editId})[0]:null;
   if(cur){
     if(cur.time!==tm||cur.date!==dt)cur.notified=false;
-    cur.title=title;cur.time=tm;cur.date=dt;cur.lv=level;
+    cur.title=title;cur.time=tm;cur.date=dt;cur.lv=level;cur.rep=rp;
   }else{
-    tasks.push({id:"t"+Date.now()+Math.floor(Math.random()*1000),title:title,time:tm,date:dt,lv:level,done:false,notified:false});
+    tasks.push({id:"t"+Date.now()+Math.floor(Math.random()*1000),title:title,time:tm,date:dt,lv:level,rep:rp,done:false,notified:false});
   }
   editId=null;save();closeSheet();render();
 };
@@ -248,6 +272,10 @@ function check(){
   render();
 }
 
+document.querySelector(".tabs").addEventListener("click",function(e){var v=e.target.getAttribute("data-tab");if(!v)return;tab=v;[].forEach.call(this.children,function(b){b.classList.toggle("on",b.getAttribute("data-tab")===v)});render()});
+$("expBtn").onclick=function(){try{var blob=new Blob([JSON.stringify({v:1,tasks:tasks})],{type:"application/json"});var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="mahami-backup-"+today()+".json";document.body.appendChild(a);a.click();a.remove();toast("تم تجهيز النسخة الاحتياطية")}catch(e){toast("تعذر إنشاء الملف هنا")}};
+$("impBtn").onclick=function(){$("impFile").click()};
+$("impFile").onchange=function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(){try{var d=JSON.parse(r.result);if(!d||!Array.isArray(d.tasks))throw 0;var ids={};tasks.forEach(function(t){ids[t.id]=1});var n=0;d.tasks.forEach(function(t){if(t&&t.id&&t.title&&!ids[t.id]){tasks.push(t);n++}});save();render();toast("تمت استعادة "+n+" مهمة")}catch(e){toast("الملف غير صالح")}};r.readAsText(f);this.value=""};
 /* بدء */
 load();paintSound();paintNotif();
 $("date").textContent=new Date().toLocaleDateString("ar",{weekday:"long",day:"numeric",month:"long"});
